@@ -21,6 +21,7 @@ A business day is Monday through Friday and not listed in the holiday file.
 """
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, Optional
@@ -41,6 +42,9 @@ SATURDAY = 5
 def parse_iso_date(value: object) -> Optional[date]:
     """Parse a ``YYYY-MM-DD`` (or ISO datetime) value, or return None.
 
+    Also accepts year-first dates typed by hand, such as ``2026-11-3``. See
+    ``_parse_loose_date``.
+
     Never raises. Anything unparseable, empty, out of plausible range, or of the
     wrong type comes back as None so a single bad field cannot take down the app.
 
@@ -58,15 +62,38 @@ def parse_iso_date(value: object) -> Optional[date]:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if len(text) < 10:
-        return None
-    try:
-        parsed = date.fromisoformat(text[:10])
-    except ValueError:
-        return None
-    if not _MIN_YEAR <= parsed.year <= _MAX_YEAR:
+    parsed: Optional[date] = None
+    if len(text) >= 10:
+        try:
+            parsed = date.fromisoformat(text[:10])
+        except ValueError:
+            parsed = None
+    if parsed is None:
+        parsed = _parse_loose_date(text)
+    if parsed is None or not _MIN_YEAR <= parsed.year <= _MAX_YEAR:
         return None
     return parsed
+
+
+# Dates typed by hand into Moveshelf do not always arrive as YYYY-MM-DD. A value
+# like "2026-11-3" used to come back as None, which made a filled PT evaluation
+# date look blank and kept a finished report in Overdue. Year-first dates with
+# one-digit months or days, or with / or . between the parts, are accepted too.
+# Month/day/year ("07/06/2026") is still refused on purpose: it cannot be told
+# apart from day/month/year, and a wrong guess moves a deadline silently.
+_YEAR_FIRST = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[T\s])")
+
+
+def _parse_loose_date(text: str) -> Optional[date]:
+    """Read a year-first date such as ``2026-11-3`` or ``2026/11/03``, or None."""
+    match = _YEAR_FIRST.match(text)
+    if not match:
+        return None
+    year, month, day = (int(g) for g in match.groups())
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 def easter_sunday(year: int) -> date:
